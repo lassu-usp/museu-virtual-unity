@@ -7,14 +7,18 @@ Importado de `museu-virtual-3d/objetos/PTF_patinhofeio/05_export`, revisão `075
 | Desktop | `PF_PTF_PatinhoFeio` | 30.316 / 14.380 / 5.164 | 2048² / 1024² |
 | WebGL | `PF_PTF_PatinhoFeio_WebGL` | 12.156 / 5.164 | 1024² / 512² |
 
-Suporte e computador são peças fixas, cada uma com seu LODGroup e colisor. O conjunto mede 1,06 × 1,79 × 0,74 m. O computador recebe a interação com **E**. Durante a operação, a câmera enquadra os controles no nível de detalhe máximo. **E**, **Esc** ou **Voltar à sala** devolvem a câmera ao visitante.
+Suporte e computador são peças fixas, cada uma com seu LODGroup e colisor. O conjunto mede 1,06 × 1,79 × 0,74 m. O computador recebe a interação com **E**. Durante a operação, a câmera enquadra os controles no nível de detalhe máximo. **E**, **Esc** ou **Voltar à sala** devolvem a câmera ao visitante. Com o manual aberto, **E** ou **Esc** fecha a leitura e retoma o painel.
 
 ## Operação do painel
+
+Na primeira entrada da visita, o tutorial apresenta as duas experiências abaixo. Cada etapa realça os controles que o visitante pode acionar e a leitura correspondente na barra lateral. Sair para a sala conserva a etapa. Concluir ou pular libera todos os comandos. **M** abre o manual de operação em qualquer etapa. Em operação livre, **T** repete o tutorial em uma sessão de prática e devolve a máquina ao estado anterior ao terminar ou pular.
+
+O visor **Assembly** registra as ações do painel e mostra o endereço, a instrução e o resultado quando o Patinho termina de executá-la. Durante um laço, o destaque volta à linha executada e seu resultado é atualizado no lugar. Role dentro do visor para consultar o histórico. Volte ao fim para acompanhar a execução ao vivo. Em **Instrução única**, cada Partida permite observar uma ordem por vez.
 
 As 12 alavancas fornecem RC, com P(0) à esquerda e peso /800. A posição para baixo vale 1. A barra indica hexadecimal. Cada grupo de quatro chaves forma um dígito, com os pesos 8, 4, 2 e 1 da esquerda para a direita. O seletor Sequencial incrementa a posição depois de Armazenamento ou Exposição. A proteção cobre /F80–/FFF. Os botões de modo selecionam a operação que Partida inicia. Os 97 elementos vêm do mesmo manifesto nas duas variantes.
 
 - **Executar da ferrite.** Em /010 há um exemplo escrito para o museu. Aperte Preparação, forme /010 e aperte Partida. Forme /005, selecione Normal e aperte Partida. PNL 0, INC e PARE deixam /06 em ACC. Outra Partida continua em /013, num laço que incrementa o acumulador. Espera permite interrompê-lo na fronteira de instrução.
-- **Programar à mão.** Em /020, grave /88 e /9D (PNL 0 e PARE) com Armazenamento, Sequencial e uma Partida por byte. Confira os bytes com Exposição. Enderece /020 outra vez, ajuste RC e execute em Normal. O acumulador mostra os oito bits baixos escolhidos nas chaves.
+- **Programar Fibonacci à mão.** Em /054, grave os quatro bytes /60 /61 /00 /40 em Sequencial. Eles completam SOM /061 e PLA /040. O exercício parte de um par preparado (2 e 3) e permite observar a soma e o salto em Instrução única. Para calcular desde o início, enderece /070, forme o índice desejado em RC (0 a 13) e dê Partida em Normal. O índice 0 produz 0, o índice 7 produz 13 e o índice 13 produz 233.
 - **Retenção.** A montagem começa ligada e preparada. A ferrite conserva as alterações durante a visita, inclusive ao sair do painel ou desligar e religar o computador. Uma transação de memória abortada pode deixar a célula indeterminada. O sinal de interrogação na ficha indica registrador indeterminado. O exemplo volta ao reiniciar a cena.
 
 O núcleo C# em `Assets/Scripts/PatinhoFeio/Core` deriva de `Pato-Feio/unity/pato_feio_emulator/Assets/PatinhoFeio/Core`. A referência de operação é `Pato-Feio/docs/front-panel.md`, com Fregni (1972), Souza (1976) e o manual do montador (1977). A questão Q-022 registra a perda do carregador residente de /F80. O micro-pré-loader rememorado em 2016 é outro estágio. Esta montagem utiliza carga manual e programa residente. A leitora de fita e a DECwriter ficam desconectadas.

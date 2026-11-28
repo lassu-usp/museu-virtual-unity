@@ -2,6 +2,7 @@ using System;
 using Lassu.Museum;
 using PatinhoFeio;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace MuseuVirtual
 {
@@ -16,8 +17,9 @@ namespace MuseuVirtual
             "Endereçamento · fixo / sequencial", "Memória · liberada / protegida" };
         static readonly PanelMode[] Modes = { PanelMode.Normal, PanelMode.Cs, PanelMode.Is,
             PanelMode.Ce, PanelMode.Cp, PanelMode.Mp };
-        const int StartButton = 8, PowerOnButton = 10, PowerOffButton = 11;
-        const int Increment = 12, Protection = 13, FirstSwitch = 14;
+        const int StartButton = (int)PanelControl.Start, PowerOnButton = (int)PanelControl.On,
+            PowerOffButton = (int)PanelControl.Off, Increment = (int)PanelControl.Increment,
+            Protection = (int)PanelControl.Protection, FirstSwitch = (int)PanelControl.FirstSwitch;
         // Keep the render cost bounded on a slow frame (including the WebGL main thread).
         const int ClocksPerSecond = 24000, MaxClocksPerFrame = 600;
         static readonly int Emission = Shader.PropertyToID("_EmissionColor");
@@ -34,6 +36,10 @@ namespace MuseuVirtual
         AudioSource speaker;
         MaterialPropertyBlock properties;
         PanelSession machine;
+        PanelSession beforeReplay;
+        internal PatinhoTutorial Tutorial { get; } = new PatinhoTutorial();
+        public bool InTutorial => Tutorial.Active;
+        public bool ManualOpen { get; private set; }
         Camera cameraAtPanel;
         Canvas galleryHud;
         bool hudWasEnabled;
@@ -41,13 +47,17 @@ namespace MuseuVirtual
         Quaternion originalRotation;
         Rect originalRect;
         Bounds face;
+        const float ZoomMagnification = 2f, ZoomDuration = 0.35f;
+        float zoomProgress;
+        Vector2 pan;
+        internal bool Zoomed { get; private set; }
         float clockRemainder;
         int pressed = -1;
         float releaseTime;
         bool dirty;
         public PanelSession Machine => machine;
         public bool Operating => cameraAtPanel != null;
-        public const float GuideWidth = 414;
+        public const float GuideWidth = 326, TutorialHeight = 198;
         public static float UiScale => Mathf.Min(Screen.width / 1280f, Screen.height / 760f);
 
         void Awake()
@@ -134,7 +144,7 @@ namespace MuseuVirtual
 
         public void Operate(int index)
         {
-            if (!Operating || index < 0 || index >= controls.Length) return;
+            if (!Operating || ManualOpen || index < 0 || index >= controls.Length || !Tutorial.Allows(index, machine)) return;
             dirty = true;
             AudioClip sound;
             if (index >= FirstSwitch)
@@ -142,15 +152,13 @@ namespace MuseuVirtual
                 sound = switchSound;
                 int bit = index - FirstSwitch;
                 machine.ToggleSwitch(bit);
-                bool down = (machine.Switches & (1 << (11 - bit))) != 0;
-                controls[index].localRotation = restRotation[index] * Quaternion.AngleAxis(down ? 52 : 0, Vector3.right);
+                SetSwitchPose(bit);
             }
             else if (index == Increment || index == Protection)
             {
                 sound = knobSound;
                 if (index == Increment) machine.ToggleIncrement(); else machine.ToggleProtection();
-                bool initial = index == Increment ? machine.Sequential : machine.Protected;
-                controls[index].localRotation = restRotation[index] * Quaternion.AngleAxis(initial ? 0 : 52, Vector3.up);
+                SetKnobPose(index);
             }
             else
             {
@@ -178,6 +186,59 @@ namespace MuseuVirtual
             }
             speaker.PlayOneShot(sound);
             Paint();
+            Tutorial.AfterControl(index, machine);
+        }
+
+        void SetSwitchPose(int bit)
+        {
+            int index = FirstSwitch + bit;
+            bool down = (machine.Switches & (1 << (11 - bit))) != 0;
+            controls[index].localRotation = restRotation[index] * Quaternion.AngleAxis(down ? 52 : 0, Vector3.right);
+        }
+
+        void SetKnobPose(int index)
+        {
+            bool initial = index == Increment ? machine.Sequential : machine.Protected;
+            controls[index].localRotation = restRotation[index] * Quaternion.AngleAxis(initial ? 0 : 52, Vector3.up);
+        }
+
+        void UseMachine(PanelSession session)
+        {
+            Release();
+            machine = session;
+            clockRemainder = 0;
+            for (int i = 0; i < 12; i++) SetSwitchPose(i);
+            SetKnobPose(Increment);
+            SetKnobPose(Protection);
+            dirty = true;
+            Paint();
+        }
+
+        public void OpenManual() { if (Operating) ManualOpen = true; }
+        public void CloseManual() => ManualOpen = false;
+
+        public void ReplayTutorial()
+        {
+            if (!Operating || ManualOpen || Tutorial.Active) return;
+            // A visitor may have overwritten the resident example or switched off the computer.
+            beforeReplay = machine;
+            UseMachine(new PanelSession());
+            Tutorial.Begin();
+            FramePanel();
+        }
+
+        public void EndTutorial()
+        {
+            if (!Operating || ManualOpen || !Tutorial.Active) return;
+            Tutorial.End();
+            if (beforeReplay != null) { UseMachine(beforeReplay); beforeReplay = null; }
+            FramePanel();
+        }
+
+        public void ContinueTutorial()
+        {
+            if (!Operating || ManualOpen || !Tutorial.CanContinue(machine)) return;
+            if (Tutorial.Last) EndTutorial(); else Tutorial.Next(machine);
         }
 
         public void Open(Camera view)
@@ -192,24 +253,59 @@ namespace MuseuVirtual
             FramePanel();
         }
 
-        void LateUpdate() { if (Operating) FramePanel(); }
+        internal void ToggleZoom()
+        {
+            if (Operating && !ManualOpen) Zoomed = !Zoomed;
+        }
 
-        void FramePanel()
+        void LateUpdate() { if (Operating) FramePanel(Time.unscaledDeltaTime); }
+
+        void UpdateZoom(Camera view, float deltaTime)
+        {
+            if (ManualOpen) return;
+            zoomProgress = Mathf.MoveTowards(zoomProgress, Zoomed ? 1f : 0f, deltaTime / ZoomDuration);
+            if (!Zoomed || Mouse.current == null) return;
+            var pointer = Mouse.current.position.ReadValue();
+            if (!view.pixelRect.Contains(pointer)) return;
+            Vector2 target = (Vector2)view.ScreenToViewportPoint(pointer) * 2f - Vector2.one;
+            pan = Vector2.Lerp(pan, target, 1f - Mathf.Exp(-18f * deltaTime));
+        }
+
+        void FramePanel(float deltaTime = 0f)
         {
             var view = cameraAtPanel;
-            view.rect = new Rect(0, 0, 1f - GuideWidth * UiScale / Screen.width, 1);
+            float bottom = Tutorial.Active ? TutorialHeight * UiScale / Screen.height : 0;
+            view.rect = new Rect(0, bottom, 1f - GuideWidth * UiScale / Screen.width, 1f - bottom);
             // The imported computer root uses -X across the panel, +Z up and +Y into it.
             Vector3 up = transform.forward, into = transform.up;
-            float width = transform.TransformVector(Vector3.right * face.size.x).magnitude;
-            float height = transform.TransformVector(Vector3.forward * face.size.z).magnitude;
-            float distance = 0.58f * Mathf.Max(height, width / view.aspect) / Mathf.Tan(view.fieldOfView * Mathf.Deg2Rad * 0.5f);
-            view.transform.SetPositionAndRotation(transform.TransformPoint(face.center) - into * distance,
-                Quaternion.LookRotation(into, up));
+            var framedFace = face;
+            // The Preparação caption sits below the lowest button pivot, next to the tutorial bar.
+            if (Tutorial.Active) framedFace.Encapsulate(face.min - Vector3.forward * (face.size.z * 0.03f));
+            float width = transform.TransformVector(Vector3.right * framedFace.size.x).magnitude;
+            float height = transform.TransformVector(Vector3.forward * framedFace.size.z).magnitude;
+            var panelHalfSize = new Vector2(width, height) * 0.58f;
+            float halfHeight = Mathf.Max(panelHalfSize.y, panelHalfSize.x / view.aspect);
+            float distance = halfHeight / Mathf.Tan(view.fieldOfView * Mathf.Deg2Rad * 0.5f);
+            var rotation = Quaternion.LookRotation(into, up);
+            Vector3 center = transform.TransformPoint(framedFace.center);
+
+            UpdateZoom(view, deltaTime);
+            float magnification = Mathf.SmoothStep(1f, ZoomMagnification, zoomProgress);
+            // Pan only across the portion of the original framing removed by the zoom.
+            float cropped = 1f - 1f / magnification;
+            float x = Mathf.Clamp(pan.x * halfHeight * view.aspect, -panelHalfSize.x, panelHalfSize.x);
+            float y = Mathf.Clamp(pan.y * halfHeight, -panelHalfSize.y, panelHalfSize.y);
+            center += rotation * new Vector3(x, y, 0) * cropped;
+            view.transform.SetPositionAndRotation(center - into * (distance / magnification), rotation);
         }
 
         public void Close()
         {
             if (!Operating) return;
+            Zoomed = false;
+            zoomProgress = 0f;
+            pan = Vector2.zero;
+            CloseManual();
             Release();
             cameraAtPanel.transform.SetLocalPositionAndRotation(originalPosition, originalRotation);
             cameraAtPanel.rect = originalRect;
@@ -238,5 +334,9 @@ namespace MuseuVirtual
         }
 
         public string Label(int index) => labels[index];
+
+        internal int ControlCount => controls.Length;
+        internal Vector2 ControlPoint(int index) => cameraAtPanel.WorldToScreenPoint(controls[index].position);
+        internal Vector2 LampPoint(int bit) => cameraAtPanel.WorldToScreenPoint(lenses[bit].bounds.center);
     }
 }

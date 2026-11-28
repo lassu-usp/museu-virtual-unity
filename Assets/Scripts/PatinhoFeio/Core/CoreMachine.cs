@@ -21,6 +21,9 @@ namespace PatinhoFeio
         private Instruction instruction;
         private MachineDiagnostic fault;
         private bool forcedEntry, completionPending, entryEnding;
+        internal Action<TraceLine> InstructionCompleted;
+        private LogicWord fetchedAt, fetchedOperand;
+        private long previousProtectedWrites;
         internal Action BeforeClock { get; set; }
         internal Action AfterClock { get; set; }
         internal bool AcceptedInterrupt { get; private set; }
@@ -207,11 +210,18 @@ namespace PatinhoFeio
         {
             if (Phase == Phase.F1)
             {
+                fetchedAt = state.Re;
+                fetchedOperand = default;
+                previousProtectedWrites = Memory.ProtectedWrites;
                 state.Ri = Memory.ReadData; state.Ci = state.Ci.AddModulo(1);
                 instruction = Instruction.Decode(state.Ri);
                 return; // B1 does not load RD.
             }
-            if (Phase == Phase.F2) state.Ci = state.Ci.AddModulo(1);
+            if (Phase == Phase.F2)
+            {
+                fetchedOperand = Memory.ReadData;
+                state.Ci = state.Ci.AddModulo(1);
+            }
             if (Phase == Phase.F3 && (instruction.Op == Operation.Arm || instruction.Op == Operation.Armx))
                 state.Rd = state.Acc;
             else if ((Phase == Phase.F3 || Phase == Phase.F4) && instruction.Op == Operation.Pug)
@@ -362,6 +372,8 @@ namespace PatinhoFeio
                 else if (op != Operation.Ind) ReturnGuard = Bit(false);
                 state.Mode = op == Operation.Pare ? ExecutionMode.Stopped :
                     op == Operation.Esp ? ExecutionMode.Waiting : ExecutionMode.Running;
+                InstructionCompleted?.Invoke(new TraceLine(fetchedAt, instruction, fetchedOperand, state,
+                    Memory.ProtectedWrites == previousProtectedWrites ? -1 : Memory.LastProtectedAddress));
             }
             if (completes && forcedEntry) entryEnding = true;
             stopAtEnd = High(inputs.CycleStep) || (completes && (High(inputs.InstructionStep) ||

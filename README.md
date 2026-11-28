@@ -184,14 +184,14 @@ Deste repositório:
 
 A dinâmica de cada peça vem do `manifesto.json` e da ficha do objeto. O código fica em `Assets/Scripts/` e usa as ações de `InputSystem_Actions.inputactions` (veja [Convenções](#convenções)).
 
-Abra `Assets/Scenes/Museu.unity`, entre no Play Mode e clique em **Entrar / continuar a visita**. O visitante começa no hall e segue o fio de bronze pelas salas. Na sala de 1970, o Telejogo está no pedestal à esquerda e o Atari, no pedestal à direita; logo depois do Telejogo, o Patinho Feio fica no piso. Mire no computador e pressione **E** para operar o painel. A ficha ao lado das chaves ensina a executar o contador residente e a gravar um programa de dois bytes. O MicroFlex-4 está no pedestal à esquerda da sala de 1980. Até a primeira peça, são quatro portões.
+Abra `Assets/Scenes/Museu.unity`, entre no Play Mode e clique em **Entrar / continuar a visita**. O visitante começa no hall e segue o fio de bronze pelas salas. Na sala de 1970, o Telejogo está no pedestal à esquerda e o Atari, no pedestal à direita; logo depois do Telejogo, o Patinho Feio fica no piso. Mire no computador e pressione **E** para operar o painel. No tutorial, você executa o contador residente, grava a soma e o salto de um programa de Fibonacci e escolhe nas chaves qual termo calcular. Você pode pulá-lo, repeti-lo com **T** ou consultar o manual com **M**. O MicroFlex-4 está no pedestal à esquerda da sala de 1980. Até a primeira peça, são quatro portões.
 
 | Controle | Ação |
 |---|---|
 | WASD ou setas | caminhar |
 | Mouse | olhar em volta |
 | Shift | correr |
-| Z | alternar o modo foco (zoom de 2×); olhar continua disponível |
+| Z | alternar o zoom de 2×. No painel do Patinho Feio, mova o mouse para explorar os controles e clique para operá-los. Pressione Z novamente para ver o painel inteiro |
 | E | examinar a peça sob a mira, a até 2 metros; devolver/fechar a inspeção; sem peça sob a mira, abrir o portão à frente, a até 3,2 metros |
 | Arrastar com o botão esquerdo | girar uma peça durante a inspeção |
 | Roda do mouse / R | aproximar ou afastar / restaurar a orientação da inspeção |

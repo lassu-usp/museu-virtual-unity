@@ -39,8 +39,13 @@ namespace MuseuVirtual.Editor
             machine.ToggleSwitch(7); machine.ToggleSwitch(9); machine.ToggleSwitch(11); // /005
             machine.Select(PanelMode.Normal); machine.Start(); machine.RunFrame(400);
             Require(!machine.Running && machine.Registers.Acc.ToInt() == 6, "PTF: PNL 0, INC, PARE");
+            var trace = machine.Trace;
+            RequireStep(trace[trace.Count - 3], "/010", "PNL", "0");
+            RequireStep(trace[trace.Count - 2], "/011", "INC", "");
+            RequireStep(trace[trace.Count - 1], "/012", "PARE", "");
             machine.Start();
             for (int i = 0; i < 10; i++) machine.RunFrame(400);
+            int loopEnd = trace.Count - 1;
             var timer = System.Diagnostics.Stopwatch.StartNew();
             long startBytes = GC.GetAllocatedBytesForCurrentThread();
             const int frames = 512;
@@ -50,10 +55,113 @@ namespace MuseuVirtual.Editor
             float duty = machine.Brightness(PanelSession.Acc);
             Require(machine.Running && duty > 0 && duty < 1, "PTF: o bit baixo do contador deve variar no quadro");
             Require(allocated == 0, "PTF: alocação durante o contador: " + allocated);
+            Require(trace.Count == loopEnd + 1, "PTF: o laço criou linhas adicionais");
+            bool sawAdd = false, sawJump = false;
+            for (int i = 0; i < 160; i++)
+            {
+                machine.RunFrame(1);
+                RequireStep(trace[loopEnd - 1], "/013", "INC", "");
+                RequireStep(trace[loopEnd], "/014", "PLA", "/013");
+                Require(trace.Count == loopEnd + 1 && trace[trace.ActiveIndex].Revision == trace.Revision,
+                    "PTF: cursor fora da instrução executada");
+                sawAdd |= trace.ActiveIndex == loopEnd - 1;
+                sawJump |= trace.ActiveIndex == loopEnd;
+            }
+            Require(sawAdd && sawJump, "PTF: o destaque deve percorrer as duas linhas fixas");
             machine.Wait(); machine.RunFrame(400);
             Require(!machine.Running && machine.Diagnostic == null, "PTF: Espera não parou o contador");
+            foreach (var mode in new[] { PanelMode.Is, PanelMode.Cs })
+            {
+                machine.Select(mode);
+                for (int i = 0; i < 6; i++) { machine.Start(); machine.RunFrame(400); }
+                int rows = trace.Count;
+                int firstActive = trace.ActiveIndex;
+                bool moved = false;
+                for (int i = 0; i < 6; i++)
+                {
+                    machine.Start(); machine.RunFrame(400);
+                    Require(trace.Count == rows, "PTF: Partida duplicou as linhas em " + mode);
+                    moved |= firstActive != trace.ActiveIndex;
+                }
+                Require(moved, "PTF: destaque parado em " + mode);
+            }
+            ValidateTrace();
+            ValidateFibonacci();
             return $"Normal no Editor, núcleo e integração das lâmpadas: {frames * 400} bordas, {allocated} B, " +
                 $"{timer.Elapsed.TotalMilliseconds / frames:F3} ms por 400 bordas; fração acesa do bit baixo de ACC = {duty:F3}";
+        }
+
+        static void RequireStep(TraceLine row, string address, string mnemonic, string operand)
+        {
+            row.Assembly(out var op, out var arg);
+            Require(row.Executed && row.Location == address && op == mnemonic && arg == operand,
+                $"PTF: esperado {address} {mnemonic} {operand}, obtido {row.Location} {op} {arg}");
+        }
+
+        static void ValidateFibonacci()
+        {
+            var machine = new PanelSession();
+            void Keys(int value)
+            {
+                for (int i = 0; i < 12; i++)
+                    if (((machine.Switches ^ value) & (1 << (11 - i))) != 0) machine.ToggleSwitch(i);
+            }
+            void Address(int value) { machine.Select(PanelMode.Ce); Keys(value); machine.Start(); }
+            void Run()
+            {
+                machine.Start(); machine.RunFrame(30000);
+                Require(!machine.Running && machine.Diagnostic == null, "PTF: Fibonacci não terminou");
+            }
+            Address(0x054); machine.Select(PanelMode.Cp);
+            foreach (int value in new[] { 0x60, 0x61, 0x00, 0x40 }) { Keys(value); machine.Start(); }
+            Address(0x052); machine.Select(PanelMode.Is);
+            Run(); Require(machine.Registers.Acc.ToInt() == 2, "PTF: primeiro termo preparado");
+            Run(); Require(machine.Registers.Acc.ToInt() == 5, "PTF: previsão 2 + 3");
+            Run(); Require(machine.Registers.Ci.ToInt() == 0x040, "PTF: destino do salto gravado");
+            machine.Select(PanelMode.Normal); Run();
+            Require(machine.Registers.Acc.ToInt() == 13, "PTF: continuação do exemplo preparado");
+            machine.PowerOff(); machine.PowerOn();
+            int[] terms = { 0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233 };
+            for (int n = terms.Length - 1; n >= 0; n--)
+            {
+                Address(0x070); Keys(n); machine.Select(PanelMode.Normal); Run();
+                Require(machine.Registers.Acc.ToInt() == terms[n], $"PTF: Fibonacci({n})");
+                var trace = machine.Trace;
+                RequireStep(trace[trace.ActiveIndex], "/05B", "PARE", "");
+            }
+        }
+
+        static void ValidateTrace()
+        {
+            var machine = new PanelSession();
+            var trace = machine.Trace;
+            TraceLine Last() => trace[trace.Count - 1];
+            void Keys(int value)
+            {
+                for (int i = 0; i < 12; i++)
+                    if (((machine.Switches ^ value) & (1 << (11 - i))) != 0) machine.ToggleSwitch(i);
+            }
+            void Address(int value) { machine.Select(PanelMode.Ce); Keys(value); machine.Start(); }
+            Address(0x030);
+            machine.Select(PanelMode.Cp);
+            foreach (int value in new[] { 0xDA, 5, 0xD8, 1, 0x9D }) { Keys(value); machine.Start(); }
+            Require(!Last().Executed && Last().Note.Contains("PARE"), "PTF: prévia da gravação");
+            Address(0x030); machine.Select(PanelMode.Cs);
+            machine.Start(); machine.RunFrame(400);
+            Require(!Last().Executed, "PTF: instrução longa anunciada antes de concluir");
+            machine.Start(); machine.RunFrame(400);
+            RequireStep(Last(), "/030", "CARI", "/05");
+            machine.Select(PanelMode.Is); machine.Start(); machine.RunFrame(400);
+            RequireStep(Last(), "/032", "SOMI", "/01");
+            Require(machine.Registers.Acc.ToInt() == 6 && Last().Result.Contains("6"), "PTF: efeito da soma imediata");
+            Address(0xF80); machine.Select(PanelMode.Cp); Keys(0x88); machine.Start();
+            Require(Last().Note.Contains("bloqueada"), "PTF: escrita protegida relatada como gravação");
+            machine.Select(PanelMode.Ce);
+            int before = trace.Count;
+            Keys(0xFFF); Keys(0x234);
+            Require(trace.Count == before + 1 && Last().Note.Contains("/234"), "PTF: composição das chaves");
+            for (int i = 0; i < 400; i++) machine.ToggleIncrement();
+            Require(trace.Count <= PanelTrace.MaxLines && Last().Note.Contains("Sequencial"), "PTF: limite do histórico");
         }
 
         static string ValidateVariant(string variant)

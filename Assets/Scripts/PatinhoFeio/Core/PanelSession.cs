@@ -6,12 +6,31 @@ namespace PatinhoFeio
     /// <summary>One museum computer with retained ferrite and no attached peripherals.</summary>
     public sealed class PanelSession
     {
-        // /010: PNL 0, INC, PARE. A second PARTIDA runs INC / PLA /013 in a loop.
-        static IEnumerable<KeyValuePair<int, LogicWord>> ResidentExample()
+        static IEnumerable<KeyValuePair<int, LogicWord>> TeachingImage()
         {
-            byte[] program = { 0x88, 0x85, 0x9D, 0x85, 0x00, 0x13 };
-            for (int i = 0; i < program.Length; i++)
-                yield return new KeyValuePair<int, LogicWord>(0x010 + i, LogicWord.Binary(8, program[i]));
+            var blocks = new (int address, byte[] bytes)[] {
+                (0x010, new byte[] { 0x88, 0x85, 0x9D, 0x85, 0x00, 0x13 }), // Resident counter
+                (0x040, new byte[] {
+                    0x20, 0x63,  // ARM temp: save the sum
+                    0x40, 0x61, 0x20, 0x60,  // previous = current
+                    0x40, 0x63, 0x20, 0x61,  // current = sum
+                    0x40, 0x62, 0xD8, 0xFF, 0x20, 0x62,  // remaining -= 1
+                    0xB0, 0x59,  // PLAZ result
+                    0x40, 0x60   // /052: CAR previous
+                    // /054 SOM current and /056 PLA /040 are left for the visitor.
+                }),
+                (0x059, new byte[] { 0x40, 0x61, 0x9D }), // CAR current, PARE
+                (0x060, new byte[] { 2, 3, 3 }), // Guided snapshot: three more sums reach F(7).
+                (0x070, new byte[] {
+                    0x88, 0xB0, 0x5B, 0x20, 0x62, // PNL 0, return zero immediately, else save n
+                    0xDA, 1, 0x20, 0x60,          // previous = 1
+                    0xDA, 0, 0x20, 0x61,          // current = F(0)
+                    0x00, 0x52                    // first sum produces F(1)
+                })
+            };
+            foreach (var block in blocks)
+                for (int i = 0; i < block.bytes.Length; i++)
+                    yield return new KeyValuePair<int, LogicWord>(block.address + i, LogicWord.Binary(8, block.bytes[i]));
         }
 
         static IEnumerable<KeyValuePair<int, LogicWord>> RetainedCells(FunctionalMemory memory)
@@ -25,6 +44,7 @@ namespace PatinhoFeio
             Rc = LogicWord.Binary(12, 0), Increment = Bit(true), Protect = Bit(true)
         };
         SystemMachine system;
+        public PanelTrace Trace { get; } = new PanelTrace();
         public bool Powered { get; private set; }
         public bool Running => Powered && Diagnostic == null && !system.Stopped;
         public string Diagnostic { get; private set; }
@@ -44,25 +64,34 @@ namespace PatinhoFeio
 
         public void PowerOn()
         {
-            if (Powered) return;
-            var image = system == null ? ResidentExample() : RetainedCells(system.Core.Memory);
+            if (Powered) { Trace.Comment("Liga. A máquina já está ligada."); return; }
+            var image = system == null ? TeachingImage() : RetainedCells(system.Core.Memory);
             var interfaces = new InterfaceState[15];
             for (int i = 0; i < interfaces.Length; i++) interfaces[i] = InterfaceState.Unknown();
             system = new SystemMachine(MachineState.Unknown(), image, interfaces);
+            system.Core.InstructionCompleted = Trace.Record;
             Powered = true;
-            Prepare();
+            ResetPanel();
+            Trace.Comment("Painel ligado. As chaves formam um número em RC.");
         }
 
         public void PowerOff()
         {
-            if (!Powered) return;
-            Prepare(); // An interrupted ferrite transaction loses its guarantee.
+            if (!Powered) { Trace.Comment("Desliga. A máquina já está desligada."); return; }
+            ResetPanel(); // An interrupted ferrite transaction loses its guarantee.
             Powered = false;
+            Trace.Comment("Desligou o painel. A memória de ferrite conserva os dados.");
         }
 
         public void Prepare()
         {
-            if (!Powered) return;
+            if (!Powered) { Trace.Comment("Preparação requer o painel ligado."); return; }
+            ResetPanel();
+            Trace.Comment("Preparação. As chaves agora escolhem um endereço.");
+        }
+
+        void ResetPanel()
+        {
             Diagnostic = null;
             frameTicks = 0;
             controls.Prepare = Bit(true);
@@ -76,22 +105,87 @@ namespace PatinhoFeio
             if (historicalIndex < 0 || historicalIndex > 11) throw new ArgumentOutOfRangeException(nameof(historicalIndex));
             controls.Rc = LogicWord.Binary(12, Switches ^ (1 << (11 - historicalIndex)));
             Apply();
+            Trace.Comment($"Chaves em /{Switches:X3}. Última alteração em P({historicalIndex}).", keys: true);
         }
-        public void ToggleIncrement() { controls.Increment = controls.Increment.Not(); Apply(); }
-        public void ToggleProtection() { controls.Protect = controls.Protect.Not(); Apply(); }
-        public void Select(PanelMode mode) { controls.Mode = mode; controls.Select = Bit(true); Pulse(); }
+        public void ToggleIncrement()
+        {
+            controls.Increment = controls.Increment.Not(); Apply();
+            Trace.Comment(Sequential ? "Sequencial. Ler ou gravar avança o endereço." : "Fixo. Ler ou gravar mantém o endereço.");
+        }
+        public void ToggleProtection()
+        {
+            controls.Protect = controls.Protect.Not(); Apply();
+            Trace.Comment(Protected ? "Protegeu a memória de /F80 a /FFF." : "Liberou a escrita de /F80 a /FFF.");
+        }
+        public static string ModeName(PanelMode mode) => mode switch {
+            PanelMode.Ce => "Endereçamento", PanelMode.Cp => "Armazenamento", PanelMode.Mp => "Exposição",
+            PanelMode.Cs => "Ciclo único", PanelMode.Is => "Instrução única", PanelMode.Normal => "Normal", _ => "?"
+        };
+        bool CanCommand(string command)
+        {
+            if (Powered && Diagnostic == null) return true;
+            Trace.Comment(command + (Powered ? " requer Preparação após a falha." : " requer o painel ligado."));
+            return false;
+        }
+        public void Select(PanelMode mode)
+        {
+            if (!CanCommand(ModeName(mode))) return;
+            Trace.Comment("Selecionou " + ModeName(mode) + ".");
+            controls.Mode = mode; controls.Select = Bit(true); Pulse();
+        }
         public void Start()
         {
+            if (!CanCommand("Partida")) return;
             bool available = !Running;
+            var address = Registers.Re;
+            long protectedWrites = system.Core.Memory.ProtectedWrites;
+            if (!available) Trace.Comment("Partida. A máquina já está em execução.");
+            else if (Mode == PanelMode.Is || Mode == PanelMode.Cs) Trace.Step(Mode);
+            else if (!FrontPanel.IsManual(Mode)) Trace.Comment("Partida em " + ModeName(Mode) + ".");
             controls.Start = Bit(true);
             Pulse();
             // CE, CP and MP occupy just one 2 µs cycle. Finish it inside the click
             // so the next key change cannot overtake a pending store on a fast UI.
             if (available && Running && system.Manual)
+            {
                 for (int i = 0; i < 40 && Running; i++) Tick();
+                if (Diagnostic != null) return;
+                string where = TraceLine.Hex(TraceLine.Value(address), 3);
+                string data = TraceLine.Hex(TraceLine.Value(Registers.Rd), 2);
+                switch (Mode)
+                {
+                    case PanelMode.Ce: Trace.Comment($"Partida. CI agora aponta para /{Switches:X3}."); break;
+                    case PanelMode.Mp: Trace.Comment($"Leu {where}. RD mostra {data}."); break;
+                    case PanelMode.Cp:
+                        if (system.Core.Memory.ProtectedWrites != protectedWrites)
+                            Trace.Comment($"Escrita bloqueada. {where} está protegida.");
+                        else
+                        {
+                            var ins = Instruction.Decode(Registers.Rd);
+                            string preview = "";
+                            if (ins.Short)
+                            {
+                                AssemblyText.Format(ins, -1, out string name, out string operand);
+                                preview = "\nComo instrução: " + name + (operand.Length > 0 ? " " + operand : "") + ".";
+                            }
+                            Trace.Comment($"Gravou {data} em {where}." + preview);
+                        }
+                        break;
+                }
+            }
         }
-        public void Wait() { controls.Wait = Bit(true); Pulse(); }
-        public void Interrupt() { controls.Interrupt = Bit(true); Pulse(); }
+        public void Wait()
+        {
+            if (!CanCommand("Espera")) return;
+            Trace.Comment(Running ? "Espera. Pediu uma pausa ao fim da instrução." : "Espera. A máquina está parada.");
+            controls.Wait = Bit(true); Pulse();
+        }
+        public void Interrupt()
+        {
+            if (!CanCommand("Interrupção")) return;
+            Trace.Comment("Pediu atendimento de interrupção pelo painel.");
+            controls.Interrupt = Bit(true); Pulse();
+        }
 
         void Apply()
         {
@@ -110,7 +204,11 @@ namespace PatinhoFeio
         void Tick()
         {
             try { system.AdvanceTo(system.Core.NowNs + 50); }
-            catch (MachineDiagnostic failure) { Diagnostic = failure.Message; }
+            catch (MachineDiagnostic failure)
+            {
+                Diagnostic = failure.Message;
+                Trace.Comment("Execução interrompida. Confira o endereço e os dados antes de dar Preparação.");
+            }
         }
 
         ulong LampBits()

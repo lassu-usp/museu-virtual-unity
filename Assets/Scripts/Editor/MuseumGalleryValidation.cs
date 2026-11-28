@@ -485,27 +485,153 @@ namespace MuseuVirtual.Editor
                     Check(panel.Machine.Switches == value, "Ordem das chaves PTF");
                 }
 
-                Press("Botao_Preparacao"); SetRc(0x020); Press("Botao_Partida"); yield return 4;
-                Press("Botao_Armazenamento");
-                SetRc(0x88); Press("Botao_Partida"); yield return 4;
-                SetRc(0x9D); Press("Botao_Partida"); yield return 4;
-                Press("Botao_Enderecamento"); SetRc(0x020); Press("Botao_Partida"); yield return 4;
-                Press("Botao_Exposicao"); Press("Botao_Partida"); yield return 4;
-                Check(panel.Machine.Registers.Rd.ToInt() == 0x88, "PTF: leitura em /020");
+                Check(panel.InTutorial, "PTF: tutorial ausente na primeira entrada");
+                Press("Botao_Desliga");
+                Check(panel.Machine.Powered, "PTF: controle fora da etapa aceito");
+                Keys(Key.M); yield return 3;
+                Check(panel.ManualOpen, "PTF: M não abriu o manual");
+                panel.EndTutorial();
+                Keys(Key.E); yield return 3;
+                Check(!panel.ManualOpen && panel.Operating && panel.InTutorial, "PTF: E não retomou o tutorial");
+                Keys(); yield return 2;
+                panel.ContinueTutorial();
+                Press("Botao_Preparacao");
+                foreach (int wait in CheckPanelZoom(panel)) yield return wait;
+                Press("Botao_Partida");
+                Check(panel.Machine.Registers.Ci.ToInt() == 0x010, "PTF: endereço residente");
+                panel.ContinueTutorial(); SetRc(5); panel.ContinueTutorial();
+                Press("Botao_Normal"); Press("Botao_Partida");
+                foreach (int frame in WaitForStop()) yield return frame;
+                Check(panel.Machine.Registers.Acc.ToInt() == 6, "PTF: programa residente");
+                panel.ContinueTutorial();
                 Press("Botao_Partida"); yield return 4;
-                Check(panel.Machine.Registers.Rd.ToInt() == 0x9D, "PTF: leitura em /021");
-                Press("Botao_Enderecamento"); SetRc(0x020); Press("Botao_Partida"); yield return 4;
-                SetRc(5); Press("Botao_Normal"); Press("Botao_Partida");
-                for (int frame = 0; frame < 300 && panel.Machine.Running; frame++) yield return 1;
-                Check(!panel.Machine.Running && panel.Machine.Registers.Acc.ToInt() == 5, "PTF: programa digitado");
+                Press("Botao_Espera");
+                foreach (int frame in WaitForStop()) yield return frame;
+                Press("Botao_Instrucao_unica"); Press("Botao_Partida");
+                foreach (int frame in WaitForStop()) yield return frame;
+                panel.ContinueTutorial();
+                Press("Botao_Preparacao"); SetRc(0x054); Press("Botao_Partida");
+                panel.ContinueTutorial();
+                Press("Botao_Armazenamento");
+                SetRc(0x60); Press("Botao_Partida");
+                SetRc(0x61); Press("Botao_Partida");
+                panel.ContinueTutorial();
+                SetRc(0x00); Press("Botao_Partida");
+                SetRc(0x40); Press("Botao_Partida");
+                panel.ContinueTutorial();
+                Press("Botao_Enderecamento"); SetRc(0x054); Press("Botao_Partida");
+                Press("Botao_Exposicao"); Press("Knob_Enderecamento"); Press("Botao_Partida");
+                Check(panel.Machine.Registers.Rd.ToInt() == 0x60, "PTF: leitura do código SOM");
+                Check(panel.Machine.Registers.Ci.ToInt() == 0x054, "PTF: leitura em Fixo avançou CI");
+                Press("Knob_Enderecamento"); Press("Botao_Partida"); Press("Botao_Partida");
+                Check(panel.Machine.Registers.Rd.ToInt() == 0x61, "PTF: leitura do operando de SOM");
+                panel.ContinueTutorial();
+                Press("Botao_Enderecamento"); SetRc(0x052); Press("Botao_Partida");
+                Press("Botao_Instrucao_unica"); Press("Botao_Partida");
+                foreach (int frame in WaitForStop()) yield return frame;
+                Check(panel.Machine.Registers.Acc.ToInt() == 2, "PTF: CAR do primeiro termo");
+                panel.ContinueTutorial();
+                Press("Botao_Partida"); foreach (int frame in WaitForStop()) yield return frame;
+                Check(panel.Machine.Registers.Acc.ToInt() == 5, "PTF: soma de 2 e 3");
+                panel.ContinueTutorial();
+                Press("Botao_Partida"); foreach (int frame in WaitForStop()) yield return frame;
+                Check(panel.Machine.Registers.Ci.ToInt() == 0x040, "PTF: salto de volta ao laço");
+                panel.ContinueTutorial();
+                Press("Botao_Normal"); Press("Botao_Partida"); foreach (int frame in WaitForStop()) yield return frame;
+                Check(panel.Machine.Registers.Acc.ToInt() == 13, "PTF: continuação até o termo 7");
+                panel.ContinueTutorial();
+                Press("Botao_Enderecamento"); SetRc(0x070); Press("Botao_Partida"); SetRc(0); Press("Botao_Normal");
+                Press("Switch_dados_00"); Check(panel.Machine.Switches == 0, "PTF: chave fora do índice aceita");
+                SetRc(15); Press("Botao_Partida"); Check(!panel.Machine.Running, "PTF: aceitou índice maior que 13");
+                SetRc(13); Press("Botao_Partida"); foreach (int frame in WaitForStop()) yield return frame;
+                Check(panel.Machine.Registers.Acc.ToInt() == 233, "PTF: índice escolhido pelo visitante");
+                panel.ContinueTutorial();
+                Check(!panel.InTutorial, "PTF: conclusão não liberou o painel");
                 Capture("ptf-programa-digitado");
+                var free = panel.Machine;
+                Press("Botao_Desliga");
+                Keys(Key.T); yield return 3;
+                Check(panel.InTutorial && panel.Machine.Powered, "PTF: T não reabriu o tutorial");
+                panel.EndTutorial();
+                Check(!panel.InTutorial && panel.Machine == free && !free.Powered, "PTF: pular perdeu o estado livre");
+                Press("Botao_Liga");
+                var freeView = camera.transform.position;
+                Keys(Key.Z);
+                foreach (int wait in WaitSeconds(.4f)) yield return wait;
+                var zoomView = camera.transform.position;
+                Check(Vector3.Distance(zoomView, freeView) > .01f, "PTF: zoom ausente na operação livre");
+                Keys(Key.M); yield return 3;
+                Keys(Key.Z);
+                foreach (int wait in WaitSeconds(.4f)) yield return wait;
+                Check(camera.transform.position == zoomView, "PTF: Z moveu a câmera durante a leitura do manual");
+                Keys(Key.Escape); yield return 3;
+                Check(panel.Operating && !panel.ManualOpen, "PTF: Esc não fechou apenas o manual");
+                Keys(); yield return 2;
                 Keys(Key.Escape); yield return 3;
                 Keys(); yield return 2;
                 Check(!panel.Operating && visitor.IsWalking && camera.rect == viewport &&
                     camera.transform.localPosition == eye && Quaternion.Angle(pose, camera.transform.localRotation) < 0.01f,
                     "PTF: Esc não restaurou a visita");
+                Keys(Key.E); yield return 3;
+                Check(panel.Operating && camera.transform.position == freeView, "PTF: painel reabriu com zoom");
+                Keys(Key.Escape); yield return 3;
+                Keys(); yield return 2;
                 foreach (int wait in WalkTo(aisle, 0.25f)) yield return wait;
-                report.Add("PTF: entrada com E, gravação e leitura dos bytes /88 /9D, execução com ACC = /05 e saída com Esc");
+                report.Add("PTF: tutorial completo, bloqueio de controles, residente /06, soma e salto gravados, Fibonacci(7) = 13 e Fibonacci(13) = 233, manual, repetição e saída");
+
+                IEnumerable<int> WaitForStop()
+                {
+                    // The panel clock uses unscaled time, even when batch mode advances thousands of frames a second.
+                    float until = Time.realtimeSinceStartup + 5f;
+                    while (panel.Machine.Running && Time.realtimeSinceStartup < until) yield return 1;
+                    Check(!panel.Machine.Running && panel.Machine.Diagnostic == null,
+                        $"PTF: execução não terminou (CI {panel.Machine.Registers.Ci}, {panel.Machine.Diagnostic})");
+                }
+            }
+
+            static IEnumerable<int> WaitSeconds(float seconds)
+            {
+                float until = Time.unscaledTime + seconds;
+                while (Time.unscaledTime < until) yield return 1;
+            }
+
+            IEnumerable<int> CheckPanelZoom(PatinhoPanel panel)
+            {
+                var wide = camera.transform.position;
+                var viewport = camera.pixelRect;
+                var first = panel.transform.Find("PTF_Switch_dados_00");
+                var next = panel.transform.Find("PTF_Switch_dados_01");
+                var addressSwitch = panel.transform.Find("PTF_Switch_dados_07");
+                Vector2 switchPoint = camera.WorldToScreenPoint(addressSwitch.position);
+                float Pitch() => Vector2.Distance(camera.WorldToScreenPoint(first.position), camera.WorldToScreenPoint(next.position));
+                void Point(Vector2 position) => InputSystem.QueueStateEvent(mouse, new MouseState { position = position });
+
+                float originalPitch = Pitch();
+                Point(viewport.center);
+                Keys(Key.Z); foreach (int wait in WaitSeconds(.08f)) yield return wait;
+                Check(Pitch() > originalPitch && Pitch() < originalPitch * 1.9f, "PTF: entrada do zoom abrupta ou ausente");
+                Keys(); foreach (int wait in WaitSeconds(.4f)) yield return wait;
+                Check(Pitch() > originalPitch * 1.8f && !visitor.IsFocusMode, "PTF: o zoom do painel não ampliou os controles");
+                Point(Rect.NormalizedToPoint(viewport, new Vector2(.12f, .12f)));
+                foreach (int wait in WaitSeconds(.3f)) yield return wait;
+                var lowerLeft = camera.transform.position;
+                Point(Rect.NormalizedToPoint(viewport, new Vector2(.88f, .88f)));
+                foreach (int wait in WaitSeconds(.3f)) yield return wait;
+                var travel = camera.transform.InverseTransformDirection(camera.transform.position - lowerLeft);
+                Check(travel.x > .01f && travel.y > .01f && Mathf.Abs(travel.z) < .001f, "PTF: mouse não percorreu os dois eixos do painel");
+
+                // While zoomed, a visible switch still responds at its projected position.
+                Point(switchPoint);
+                foreach (int wait in WaitSeconds(.4f)) yield return wait;
+                panel.Operate(panel.Pick(mouse.position.ReadValue()));
+                Check(panel.Machine.Switches == 0x010, "PTF: seleção da chave de endereço com zoom");
+                float enlargedPitch = Pitch();
+                Keys(Key.Z); foreach (int wait in WaitSeconds(.08f)) yield return wait;
+                Check(Pitch() < enlargedPitch && Pitch() > originalPitch * 1.1f, "PTF: saída do zoom abrupta ou ausente");
+                Keys(); foreach (int wait in WaitSeconds(.4f)) yield return wait;
+                Check(camera.transform.position == wide && camera.pixelRect == viewport,
+                    "PTF: zoom não restaurou o enquadramento");
+                report.Add("PTF: zoom contínuo de ida e volta, navegação nos dois eixos, chave operável e enquadramento restaurado");
             }
 
             IEnumerable<int> CheckPauseAndReset()

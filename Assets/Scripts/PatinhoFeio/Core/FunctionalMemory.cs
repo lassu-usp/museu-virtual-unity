@@ -13,6 +13,8 @@ namespace PatinhoFeio
         private int address;
         private LogicWord writeData;
         private bool blocked;
+        internal long ProtectedWrites { get; private set; }
+        internal int LastProtectedAddress { get; private set; }
         internal LogicWord ReadData { get; private set; } = LogicWord.Filled(8, LogicBit.U);
         public bool HasTransaction => access != Access.None;
         public LogicWord this[int index] => cells[Address(index)];
@@ -44,6 +46,7 @@ namespace PatinhoFeio
             if (access != Access.Gap) throw new MachineDiagnostic(now, "PF_MEMORY: M3 requires M1");
             if (!protection.IsBinary) throw new MachineDiagnostic(now, "PF_MEMORY: undefined protection");
             blocked = protection.ToInt() == 1 && address >= 0xF80;
+            if (blocked) { ProtectedWrites++; LastProtectedAddress = address; }
             writeData = data; started = now; ends = now + 1000; access = Access.M3;
         }
         internal bool WriteEnable(long nextEdge) => access == Access.M3 && !blocked && nextEdge == ends;
