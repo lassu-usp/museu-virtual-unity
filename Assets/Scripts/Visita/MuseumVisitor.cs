@@ -105,11 +105,28 @@ namespace MuseuVirtual
 
         void Update()
         {
-            UpdateFocusInput();
+            var panel = InspectedExhibit != null ? InspectedExhibit.OperatorPanel : null;
+            if (panel == null) UpdateFocusInput();
             bool escape = Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame;
             if (InspectedExhibit != null)
             {
+                if (panel != null && panel.ManualOpen)
+                {
+                    if (escape || interact.WasPressedThisFrame())
+                    {
+                        interactConsumedFrame = Time.frameCount;
+                        panel.CloseManual();
+                    }
+                    return;
+                }
                 if (escape || interact.WasPressedThisFrame()) { EndInspection(); return; }
+                if (panel != null)
+                {
+                    if (Keyboard.current?.mKey.wasPressedThisFrame == true) panel.OpenManual();
+                    else if (Keyboard.current?.tKey.wasPressedThisFrame == true) panel.ReplayTutorial();
+                    else if (focus.WasPressedThisFrame()) panel.ToggleZoom();
+                    return;
+                }
                 UpdateInspection();
                 return;
             }
@@ -170,12 +187,14 @@ namespace MuseuVirtual
             if (exhibit == null || InspectedExhibit != null) return;
             InspectedExhibit = exhibit;
             interactConsumedFrame = Time.frameCount;
-            if (exhibit.CanPickUp)
+            if (exhibit.CanPickUp || exhibit.OperatorPanel != null)
             {
-                // A fill light at inspection distance can wash out pale objects and their labels.
+                // The fill light is close to both held objects and the operator panel.
                 if (viewLight != null) viewLight.intensity = Mathf.Min(normalLightIntensity, inspectionLightIntensity);
-                viewCamera.nearClipPlane = Mathf.Min(normalNearClip, inspectionNearClip);
             }
+            if (exhibit.CanPickUp) viewCamera.nearClipPlane = Mathf.Min(normalNearClip, inspectionNearClip);
+            // The panel computes its viewing distance from the lens when taking over the camera.
+            if (exhibit.OperatorPanel != null) RestoreFieldOfView();
             exhibit.BeginInspection(viewCamera.transform);
             inspectionRotation = exhibit.transform.localRotation;
             inspectionDistance = 0.32f;
@@ -278,6 +297,7 @@ namespace MuseuVirtual
 
         public void ToggleFocus()
         {
+            if (InspectedExhibit != null && InspectedExhibit.OperatorPanel != null) return;
             if (IsFocusMode || IsPaused || HasOtherActionInput()) { CancelFocus(); return; }
             IsFocusMode = true;
         }
